@@ -1,0 +1,38 @@
+modLoader = "javafml"
+loaderVersion = "[1,)"
+license = "MIT"
+
+[[mods]]
+modId = "mcalotm"
+version = "${version}"
+displayName = "MCA x LOTMCraft"
+authors = "you"
+description = '''Integrates Minecraft Comes Alive villagers with LOTMCraft: villagers can be born or spawn as Beyonders, children inherit potential and pathway from their parents, and Beyonder villagers use their abilities.'''
+
+[[dependencies.mcalotm]]
+modId = "neoforge"
+type = "required"
+versionRange = "[21.1,)"
+ordering = "NONE"
+side = "BOTH"
+
+[[dependencies.mcalotm]]
+modId = "minecraft"
+type = "required"
+versionRange = "[1.21.1,1.22)"
+ordering = "NONE"
+side = "BOTH"
+
+[[dependencies.mcalotm]]
+modId = "lotmcraft"
+type = "required"
+versionRange = "[1.14,)"
+ordering = "AFTER"
+side = "BOTH"
+
+[[dependencies.mcalotm]]
+modId = "mca"
+type = "required"
+versionRange = "[7.8.1,)"
+ordering = "AFTER"
+side = "BOTH"
