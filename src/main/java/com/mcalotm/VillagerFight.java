@@ -122,10 +122,18 @@ public final class VillagerFight {
         if (t instanceof AbstractVillager) {
             return false;
         }
+        if (t instanceof Player ownerCheck && isOwner(v, ownerCheck)) {
+            return false; // recruits never turn on the player who recruited them
+        }
         if (t instanceof Player player && !Config.TARGET_PLAYERS.get() && !hasGrudge(v, st, player)) {
             return false;
         }
         return AbilityUtil.mayTarget((LivingEntity) v, t);
+    }
+
+    private static boolean isOwner(VillagerEntityMCA v, Player player) {
+        UUID owner = v.getData(ModAttachments.FACTION).ownerUuid();
+        return owner != null && owner.equals(player.getUUID());
     }
 
     /** True while this player recently hurt the villager and retaliation is enabled. */

@@ -20,6 +20,10 @@ public final class ModAttachments {
     public static final Supplier<AttachmentType<PotionCeremony>> CEREMONY = REGISTER.register("potion_ceremony",
             () -> AttachmentType.builder(() -> PotionCeremony.NONE).serialize(PotionCeremony.CODEC).build());
 
+    /** NEW: faction membership (owner, task, post, carried items) of a recruited villager. */
+    public static final Supplier<AttachmentType<FactionMember>> FACTION = REGISTER.register("faction_member",
+            () -> AttachmentType.builder(() -> FactionMember.NONE).serialize(FactionMember.CODEC).build());
+
     private ModAttachments() {
     }
 }

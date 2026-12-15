@@ -84,7 +84,7 @@ public final class Gathering {
         }
     }
 
-    /** Starts a gathering at {@code center}. Returns how many villagers joined (0 = nobody answered). */
+    /** Admin gathering (/mcalotm gathering): any available Beyonder villager nearby answers. */
     public static int start(ServerLevel level, Vec3 center, ServerPlayer host) {
         if (!Config.ENABLED.get()) {
             return 0;
@@ -92,13 +92,58 @@ public final class Gathering {
         double radius = Config.GATHERING_RADIUS.get();
         List<VillagerEntityMCA> candidates = new ArrayList<>(level.getEntitiesOfClass(
                 VillagerEntityMCA.class, new AABB(center, center).inflate(radius), Gathering::eligible));
-        if (candidates.isEmpty()) {
+        return begin(level, center, candidates, null);
+    }
+
+    /**
+     * Faction gathering (bell, /faction gather): only the host's recruited villagers are called.
+     * Anyone who is too far away (or in another dimension, or not loaded) whispers to the host that
+     * they cannot join.
+     */
+    public static int startFaction(ServerLevel level, Vec3 center, ServerPlayer host) {
+        if (!Config.ENABLED.get()) {
             return 0;
         }
+        MinecraftServer server = level.getServer();
+        FactionData data = FactionData.get(server);
+        Map<UUID, String> roster = new LinkedHashMap<>(data.members(host.getUUID()));
+        if (roster.isEmpty()) {
+            return 0;
+        }
+        double radius = Config.GATHERING_RADIUS.get();
+        List<VillagerEntityMCA> joiners = new ArrayList<>();
+        for (Map.Entry<UUID, String> e : roster.entrySet()) {
+            VillagerEntityMCA v = findLoaded(server, e.getKey());
+            String name = v != null ? v.getName().getString() : e.getValue();
+            if (v != null && !host.getUUID().equals(v.getData(ModAttachments.FACTION).ownerUuid())) {
+                data.removeMember(host.getUUID(), e.getKey()); // stale roster entry
+                continue;
+            }
+            if (v == null || v.level() != level || v.distanceToSqr(center) > radius * radius) {
+                whisper(host, name, "I am too far away to join the gathering.");
+                continue;
+            }
+            if (!eligible(v)) {
+                whisper(host, name, "I cannot join the gathering right now.");
+                continue;
+            }
+            joiners.add(v);
+        }
+        return begin(level, center, joiners, host);
+    }
+
+    private static int begin(ServerLevel level, Vec3 center, List<VillagerEntityMCA> found, ServerPlayer host) {
+        if (found.isEmpty()) {
+            return 0;
+        }
+        List<VillagerEntityMCA> candidates = new ArrayList<>(found);
         candidates.sort(Comparator.comparingDouble(v -> v.position().distanceToSqr(center)));
         int max = Config.GATHERING_MAX.get();
-        if (candidates.size() > max) {
-            candidates = new ArrayList<>(candidates.subList(0, max));
+        while (candidates.size() > max) {
+            VillagerEntityMCA extra = candidates.remove(candidates.size() - 1);
+            if (host != null) {
+                whisper(host, extra.getName().getString(), "There is no room left in the circle.");
+            }
         }
 
         long now = level.getGameTime();
@@ -117,6 +162,25 @@ public final class Gathering {
         broadcast(level, center, Component.literal("A Beyonder gathering begins...")
                 .withStyle(ChatFormatting.DARK_PURPLE, ChatFormatting.ITALIC));
         return n;
+    }
+
+    public static boolean isParticipant(UUID villager) {
+        return MEMBERS.containsKey(villager);
+    }
+
+    /** Finds a villager by UUID in any loaded dimension, or null if it is not loaded. */
+    public static VillagerEntityMCA findLoaded(MinecraftServer server, UUID id) {
+        for (ServerLevel l : server.getAllLevels()) {
+            if (l.getEntity(id) instanceof VillagerEntityMCA v) {
+                return v;
+            }
+        }
+        return null;
+    }
+
+    private static void whisper(ServerPlayer host, String villagerName, String text) {
+        host.sendSystemMessage(Component.literal(villagerName + " whispers to you: " + text)
+                .withStyle(ChatFormatting.GRAY, ChatFormatting.ITALIC));
     }
 
     /** Ends every running gathering. Returns how many were running. */

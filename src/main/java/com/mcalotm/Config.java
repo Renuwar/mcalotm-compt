@@ -39,6 +39,17 @@ public final class Config {
     public static final ModConfigSpec.IntValue GATHERING_MAX = B.comment(
             "Most villagers that can join a single gathering (the closest ones are chosen).").defineInRange("gatheringMaxParticipants", 12, 2, 40);
 
+    public static final ModConfigSpec.IntValue FACTION_MAX_MEMBERS = B.comment(
+            "Most villagers a single player can recruit.").defineInRange("factionMaxMembers", 16, 1, 100);
+    public static final ModConfigSpec.IntValue RECRUIT_MIN_HEARTS = B.comment(
+            "MCA hearts a villager needs with you before it will join your faction. 0 = anyone can be recruited.").defineInRange("recruitMinHearts", 0, 0, 100);
+    public static final ModConfigSpec.IntValue GUARD_RADIUS = B.comment(
+            "Guard and follow tasks: how far from the post (or from you) villagers look for hostile mobs.").defineInRange("guardRadius", 12, 4, 48);
+    public static final ModConfigSpec.IntValue HUNT_RADIUS = B.comment(
+            "Hunt task: how far from the post villagers go looking for hostile mobs.").defineInRange("huntRadius", 32, 8, 96);
+    public static final ModConfigSpec.IntValue ITEM_COLLECT_RADIUS = B.comment(
+            "Gather task: how far from the post villagers look for dropped items to bring you.").defineInRange("itemCollectRadius", 24, 4, 64);
+
     public static final ModConfigSpec SPEC = B.build();
 
     private Config() {
