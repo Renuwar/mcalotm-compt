@@ -30,6 +30,11 @@ public final class ModCommands {
                 .requires(s -> s.hasPermission(2))
                 .then(Commands.literal("inspect").executes(ModCommands::inspect))
                 .then(Commands.literal("reroll").executes(ModCommands::reroll))
+                // /mcalotm gathering        -> Beyonder villagers around you hold a gathering
+                // /mcalotm gathering stop   -> end every running gathering
+                .then(Commands.literal("gathering")
+                        .executes(ModCommands::gather)
+                        .then(Commands.literal("stop").executes(ModCommands::stopGatherings)))
                 // /mcalotm awaken <pathway> <sequence>            -> nearest MCA villager within 10 blocks
                 // /mcalotm awaken <pathway> <sequence> <targets>  -> any entity selector (non-villagers ignored)
                 .then(Commands.literal("awaken")
@@ -133,6 +138,24 @@ public final class ModCommands {
         }
         int n = villagers.size();
         src.sendSuccess(() -> Component.literal("Made " + n + " villager" + (n == 1 ? "" : "s") + " a " + pathway + " Sequence " + sequence + " Beyonder."), true);
+        return n;
+    }
+
+    private static int gather(CommandContext<CommandSourceStack> ctx) {
+        CommandSourceStack src = ctx.getSource();
+        int n = Gathering.start(src.getLevel(), src.getPosition(), src.getPlayer());
+        if (n == 0) {
+            src.sendFailure(Component.literal("No available Beyonder villagers within " + Config.GATHERING_RADIUS.get() + " blocks."));
+            return 0;
+        }
+        src.sendSuccess(() -> Component.literal(n + " Beyonder villager" + (n == 1 ? " is" : "s are") + " gathering here."), true);
+        return n;
+    }
+
+    private static int stopGatherings(CommandContext<CommandSourceStack> ctx) {
+        CommandSourceStack src = ctx.getSource();
+        int n = Gathering.stopAll(src.getServer());
+        src.sendSuccess(() -> Component.literal("Ended " + n + " gathering" + (n == 1 ? "" : "s") + "."), true);
         return n;
     }
 
