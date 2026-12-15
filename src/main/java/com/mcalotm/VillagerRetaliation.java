@@ -25,6 +25,9 @@ public final class VillagerRetaliation {
         if (!(event.getSource().getEntity() instanceof Player player)) {
             return;
         }
+        if (player.getUUID().equals(villager.getData(ModAttachments.FACTION).ownerUuid())) {
+            return; // a recruit does not fight back against its own faction leader
+        }
         VillagerBeyonderData data = villager.getData(ModAttachments.DATA);
         if (!(data.destined() && data.applied())) {
             return; // only Beyonder villagers fight back

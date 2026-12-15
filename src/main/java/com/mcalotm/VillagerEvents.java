@@ -40,6 +40,7 @@ public final class VillagerEvents {
         }
         VillagerBeyonderData data = villager.getData(ModAttachments.DATA);
         if (data.destined() && data.applied()) {
+            FactionTasks.tick(villager, serverLevel);
             VillagerFight.tick(villager);
         }
         if (villager.tickCount < 20 || villager.tickCount % 20 != 0) {
