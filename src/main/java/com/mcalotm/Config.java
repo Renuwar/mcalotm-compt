@@ -25,6 +25,20 @@ public final class Config {
             "true (default, old behaviour): destined villagers become Beyonders on their own as soon as they are adults.",
             "false: destined villagers stay ordinary until someone gives them the matching potion (or uses /mcalotm awaken).").define("autoAwaken", true);
 
+    public static final ModConfigSpec.BooleanValue RETALIATE_AGAINST_PLAYERS = B.comment(
+            "A Beyonder villager that is hurt by a player fights back against that player (abilities included).",
+            "Only that one player is targeted, and only for retaliationSeconds after the last hit.",
+            "Separate from targetPlayers, which lets villagers attack players unprovoked.").define("retaliateAgainstPlayers", true);
+    public static final ModConfigSpec.IntValue RETALIATION_SECONDS = B.comment(
+            "How long a Beyonder villager keeps fighting a player after that player last hurt it.").defineInRange("retaliationSeconds", 30, 1, 600);
+
+    public static final ModConfigSpec.IntValue GATHERING_RADIUS = B.comment(
+            "How far (in blocks) a gathering call reaches for Beyonder villagers.").defineInRange("gatheringRadius", 48, 8, 128);
+    public static final ModConfigSpec.IntValue GATHERING_SECONDS = B.comment(
+            "How long a Beyonder gathering lasts.").defineInRange("gatheringSeconds", 60, 10, 600);
+    public static final ModConfigSpec.IntValue GATHERING_MAX = B.comment(
+            "Most villagers that can join a single gathering (the closest ones are chosen).").defineInRange("gatheringMaxParticipants", 12, 2, 40);
+
     public static final ModConfigSpec SPEC = B.build();
 
     private Config() {
