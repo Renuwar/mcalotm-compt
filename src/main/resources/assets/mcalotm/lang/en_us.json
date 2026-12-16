@@ -1,3 +1,6 @@
 {
-  "item.mcalotm.gathering_bell": "Gathering Bell"
+  "item.mcalotm.gathering_bell": "Gathering Bell",
+  "ability.mcalotm.theft.age": "Age Theft",
+  "ability.mcalotm.theft.age.success": "You stole a stage of age.",
+  "ability.mcalotm.theft.age.failed": "This target cannot have its age stolen."
 }
