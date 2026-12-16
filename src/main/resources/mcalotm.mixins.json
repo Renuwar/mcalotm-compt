@@ -6,8 +6,6 @@
   "mixins": [
     "GiftAgeMixin",
     "TheftAbilityMixin",
-    "ThoroughTheftSessionAccessor",
-    "ThoroughTheftHandlerMixin",
     "MarionetteUtilsMixin"
   ],
   "injectors": {
