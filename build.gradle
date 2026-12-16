@@ -11,10 +11,10 @@ java.toolchain.languageVersion = JavaLanguageVersion.of(21)
 
 repositories {
     mavenCentral()
+    maven { url = 'https://repo.spongepowered.org/repository/maven-public/' }
 }
 
 neoForge {
-    // Set this to the NeoForge 1.21.1 version you actually run.
     version = '21.1.172'
 
     accessTransformers.from('src/main/resources/META-INF/accesstransformer.cfg')
@@ -25,9 +25,22 @@ neoForge {
 }
 
 dependencies {
-    // Put both mod jars in ./libs (see README). They are compile-only: never bundled.
+    // Mod APIs are compile-only; neither dependency is bundled into this mod.
     compileOnly files('libs/lotmcraft-1_14.jar')
     compileOnly files('libs/mca-neoforge-7_8_1-1_21_1.jar')
+
+    // NeoForge supplies Mixin at runtime. These dependencies provide compile-time
+    // annotations and the annotation processor for this project's mixin classes.
+    compileOnly 'org.spongepowered:mixin:0.8.5'
+    annotationProcessor 'org.spongepowered:mixin:0.8.5:processor'
+}
+
+tasks.named('jar', Jar).configure {
+    manifest {
+        attributes([
+            'MixinConfigs': 'mcalotm.mixins.json'
+        ])
+    }
 }
 
 processResources {
