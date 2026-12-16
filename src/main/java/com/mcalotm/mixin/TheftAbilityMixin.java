@@ -2,7 +2,6 @@ package com.mcalotm.mixin;
 
 import com.mcalotm.McaAgeBridge;
 import de.jakob.lotm.beyonders.abilities.error.TheftAbility;
-import de.jakob.lotm.util.BeyonderData;
 import de.jakob.lotm.util.helper.AbilityUtil;
 import java.util.Arrays;
 import net.minecraft.network.chat.Component;
@@ -17,7 +16,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
  * Adds Age Theft as a separate selectable Theft option. Ordinary item theft
- * no longer changes MCA villager age.
+ * does not change MCA villager age.
  */
 @Mixin(value = TheftAbility.class, remap = false)
 public abstract class TheftAbilityMixin {
@@ -47,18 +46,13 @@ public abstract class TheftAbilityMixin {
         remap = false
     )
     private void mcalotm$castAgeTheft(Level level, LivingEntity user, int selectedIndex, CallbackInfo ci) {
-        if (!(level instanceof net.minecraft.server.level.ServerLevel serverLevel)
-            || !(user instanceof ServerPlayer player)) {
+        if (level.isClientSide || !(user instanceof ServerPlayer player)) {
             return;
         }
 
         int sequence = AbilityUtil.getSeqWithArt(user, (TheftAbility) (Object) this);
         int ageTheftIndex = sequence > 6 ? 1 : 2;
         if (selectedIndex != ageTheftIndex) {
-            return;
-        }
-
-        if (BeyonderData.getSequence(user) <= 0) {
             return;
         }
 
