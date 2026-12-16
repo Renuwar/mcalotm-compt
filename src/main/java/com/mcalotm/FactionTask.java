@@ -1,5 +1,6 @@
 package com.mcalotm;
 
+import com.mojang.serialization.Codec;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -10,6 +11,11 @@ public enum FactionTask {
     GUARD("guard", "Guarding this spot"),
     HUNT("hunt", "Hunting hostile mobs around this spot"),
     GATHER("gather", "Collecting dropped items here and bringing them to you");
+
+    public static final Codec<FactionTask> CODEC = Codec.STRING.xmap(id -> {
+        FactionTask t = byId(id);
+        return t == null ? IDLE : t;
+    }, t -> t.id);
 
     public final String id;
     public final String label;

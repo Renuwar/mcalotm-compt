@@ -68,7 +68,7 @@ public final class ModCommands {
             return 0;
         }
         VillagerBeyonderData d = v.getData(ModAttachments.DATA);
-        PotionCeremony c = v.getData(ModAttachments.CEREMONY);
+        PotionCeremony c = v.hasData(ModAttachments.CEREMONY) ? v.getData(ModAttachments.CEREMONY) : PotionCeremony.NONE;
         String text = v.getName().getString() + " | rolled=" + d.rolled() + " destined=" + d.destined() + " applied=" + d.applied()
                 + " potential=" + String.format("%.2f", d.potential()) + " | rolled result: " + d.pathway() + " seq " + d.sequence()
                 + " | LOTM says: " + (BeyonderData.isBeyonder((LivingEntity) v)
@@ -87,7 +87,7 @@ public final class ModCommands {
             return 0;
         }
         BeyonderData.clearBeyonderData((LivingEntity) v);
-        v.setData(ModAttachments.CEREMONY, PotionCeremony.NONE);
+        v.removeData(ModAttachments.CEREMONY);
         v.setData(ModAttachments.DATA, VillagerBeyonderData.UNROLLED);
         src.sendSuccess(() -> Component.literal("Reset " + v.getName().getString() + "; it will re-roll within a second."), true);
         return 1;
@@ -131,7 +131,7 @@ public final class ModCommands {
         }
         for (VillagerEntityMCA v : villagers) {
             VillagerBeyonderData old = v.getData(ModAttachments.DATA);
-            v.setData(ModAttachments.CEREMONY, PotionCeremony.NONE);
+            v.removeData(ModAttachments.CEREMONY);
             BeyonderData.setBeyonder((LivingEntity) v, pathway, sequence);
             v.setData(ModAttachments.DATA, new VillagerBeyonderData(true, true, true, pathway, sequence, old.potential()));
             VillagerEvents.ensureGoals(v);

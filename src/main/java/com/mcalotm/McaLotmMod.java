@@ -15,6 +15,8 @@ public class McaLotmMod {
         ModAttachments.REGISTER.register(modBus);
         ModItems.REGISTER.register(modBus);
         modBus.addListener(McaLotmMod::addToCreativeTab);
+        modBus.addListener(Cfg::onLoading);
+        modBus.addListener(Cfg::onReloading);
         container.registerConfig(ModConfig.Type.COMMON, Config.SPEC);
     }
 

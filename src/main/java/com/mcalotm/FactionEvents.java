@@ -51,10 +51,10 @@ public final class FactionEvents {
         if (!(event.getEntity() instanceof VillagerEntityMCA villager) || villager.level().isClientSide()) {
             return;
         }
-        FactionMember m = villager.getData(ModAttachments.FACTION);
-        if (!m.isMember()) {
+        if (FactionManager.ownerOf(villager) == null) {
             return;
         }
+        FactionMember m = villager.getData(ModAttachments.FACTION);
         for (ItemStack s : m.carried()) {
             villager.spawnAtLocation(s.copy());
         }

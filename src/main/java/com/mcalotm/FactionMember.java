@@ -5,20 +5,24 @@ import com.mojang.serialization.codecs.RecordCodecBuilder;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import net.minecraft.core.UUIDUtil;
 import net.minecraft.world.item.ItemStack;
 
 /**
  * Saved on a villager that has been recruited: who owns it, what it is doing, where its post is,
  * and any items it is carrying for its owner (gather task).
+ * Only recruited villagers carry this attachment at all (it is removed on dismissal).
  */
-public record FactionMember(String owner, String task, boolean hasPost, double px, double py, double pz,
+public record FactionMember(UUID owner, FactionTask task, boolean hasPost, double px, double py, double pz,
                             List<ItemStack> carried) {
 
-    public static final FactionMember NONE = new FactionMember("", "idle", false, 0, 0, 0, List.of());
+    private static final UUID NO_OWNER = new UUID(0L, 0L);
+
+    public static final FactionMember NONE = new FactionMember(NO_OWNER, FactionTask.IDLE, false, 0, 0, 0, List.of());
 
     public static final Codec<FactionMember> CODEC = RecordCodecBuilder.create(i -> i.group(
-            Codec.STRING.optionalFieldOf("owner", "").forGetter(FactionMember::owner),
-            Codec.STRING.optionalFieldOf("task", "idle").forGetter(FactionMember::task),
+            UUIDUtil.STRING_CODEC.optionalFieldOf("owner", NO_OWNER).forGetter(FactionMember::owner),
+            FactionTask.CODEC.optionalFieldOf("task", FactionTask.IDLE).forGetter(FactionMember::task),
             Codec.BOOL.optionalFieldOf("hasPost", false).forGetter(FactionMember::hasPost),
             Codec.DOUBLE.optionalFieldOf("px", 0.0).forGetter(FactionMember::px),
             Codec.DOUBLE.optionalFieldOf("py", 0.0).forGetter(FactionMember::py),
@@ -27,31 +31,24 @@ public record FactionMember(String owner, String task, boolean hasPost, double p
     ).apply(i, FactionMember::new));
 
     public static FactionMember recruited(UUID owner) {
-        return new FactionMember(owner.toString(), "idle", false, 0, 0, 0, List.of());
+        return new FactionMember(owner, FactionTask.IDLE, false, 0, 0, 0, List.of());
     }
 
     public boolean isMember() {
-        return ownerUuid() != null;
+        return !NO_OWNER.equals(owner);
     }
 
+    /** The owner's UUID, or null if this is not a member. */
     public UUID ownerUuid() {
-        if (owner.isEmpty()) {
-            return null;
-        }
-        try {
-            return UUID.fromString(owner);
-        } catch (IllegalArgumentException e) {
-            return null;
-        }
+        return isMember() ? owner : null;
     }
 
     public FactionTask taskType() {
-        FactionTask t = FactionTask.byId(task);
-        return t == null ? FactionTask.IDLE : t;
+        return task;
     }
 
     public FactionMember withTask(FactionTask t) {
-        return new FactionMember(owner, t.id, hasPost, px, py, pz, carried);
+        return new FactionMember(owner, t, hasPost, px, py, pz, carried);
     }
 
     public FactionMember withPost(double x, double y, double z) {

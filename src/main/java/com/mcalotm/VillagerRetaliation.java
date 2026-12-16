@@ -18,14 +18,14 @@ public final class VillagerRetaliation {
         if (villager.level().isClientSide()) {
             return;
         }
-        if (!Config.ENABLED.get() || !Config.RETALIATE_AGAINST_PLAYERS.get()) {
+        if (!Cfg.enabled || !Cfg.retaliate) {
             return;
         }
         // getEntity() is the real attacker, so arrows and other projectiles count as their owner.
         if (!(event.getSource().getEntity() instanceof Player player)) {
             return;
         }
-        if (player.getUUID().equals(villager.getData(ModAttachments.FACTION).ownerUuid())) {
+        if (player.getUUID().equals(FactionManager.ownerOf(villager))) {
             return; // a recruit does not fight back against its own faction leader
         }
         VillagerBeyonderData data = villager.getData(ModAttachments.DATA);

@@ -18,10 +18,18 @@ import net.minecraft.world.entity.schedule.Activity;
 
 public final class VillagerFight {
     private static final int SELF_DEFENCE_TICKS = 200;
+    /** An idle villager only looks around this often (in ticks). Fighting runs every tick. */
+    private static final int IDLE_SCAN_INTERVAL = 5;
 
     @SuppressWarnings({"rawtypes", "unchecked"})
     public static void tick(VillagerEntityMCA v) {
         State st = v.getData(ModAttachments.FIGHT_STATE);
+        // Nothing going on: only scan for threats a few times a second instead of every tick.
+        boolean busy = st.threat != null || st.fighting || st.memory > 0;
+        if (!busy && (v.tickCount + v.getId()) % IDLE_SCAN_INTERVAL != 0) {
+            return;
+        }
+
         Brain brain = v.getBrain();
         LivingEntity seen = findThreat(v, st, brain);
         if (seen != null) {
@@ -38,7 +46,7 @@ public final class VillagerFight {
             st.memory = 0;
             threat = null;
         }
-        // NEW: a player we are no longer allowed to fight (grudge expired) is dropped immediately.
+        // A player we are no longer allowed to fight (grudge expired) is dropped immediately.
         if (threat instanceof Player && !acceptable(v, st, threat)) {
             st.threat = null;
             st.memory = 0;
@@ -47,8 +55,8 @@ public final class VillagerFight {
         if (v.getTarget() != threat) {
             v.setTarget(threat);
         }
-        boolean fight = Config.FIGHT_BACK.get() && threat != null && !v.hasIgnitedCreeperThreat()
-                && (double) v.getHealth() >= (double) v.getMaxHealth() * Config.FLEE_BELOW_HEALTH.get();
+        boolean fight = Cfg.fightBack && threat != null && !v.hasIgnitedCreeperThreat()
+                && (double) v.getHealth() >= (double) v.getMaxHealth() * Cfg.fleeBelowHealth;
         if (!fight) {
             if (st.fighting) {
                 st.fighting = false;
@@ -92,9 +100,13 @@ public final class VillagerFight {
 
     private static LivingEntity findThreat(VillagerEntityMCA v, State st, Brain<?> brain) {
         LivingEntity t = null;
-        // NEW: the player who hit us comes first, so we focus them instead of a nearby zombie.
+        // The player who hit us comes first, so we focus them instead of a nearby zombie.
         if (st.grudge != null) {
-            t = v.level().getPlayerByUUID(st.grudge);
+            if (v.level().getGameTime() <= st.grudgeUntil) {
+                t = v.level().getPlayerByUUID(st.grudge);
+            } else {
+                st.grudge = null; // expired
+            }
         }
         if (!acceptable(v, st, t)) {
             t = brain.getMemory(MemoryModuleType.ATTACK_TARGET).orElse(null);
@@ -122,23 +134,25 @@ public final class VillagerFight {
         if (t instanceof AbstractVillager) {
             return false;
         }
-        if (t instanceof Player ownerCheck && isOwner(v, ownerCheck)) {
-            return false; // recruits never turn on the player who recruited them
-        }
-        if (t instanceof Player player && !Config.TARGET_PLAYERS.get() && !hasGrudge(v, st, player)) {
-            return false;
+        if (t instanceof Player player) {
+            if (isOwner(v, player)) {
+                return false; // recruits never turn on the player who recruited them
+            }
+            if (!Cfg.targetPlayers && !hasGrudge(v, st, player)) {
+                return false;
+            }
         }
         return AbilityUtil.mayTarget((LivingEntity) v, t);
     }
 
     private static boolean isOwner(VillagerEntityMCA v, Player player) {
-        UUID owner = v.getData(ModAttachments.FACTION).ownerUuid();
+        UUID owner = FactionManager.ownerOf(v);
         return owner != null && owner.equals(player.getUUID());
     }
 
     /** True while this player recently hurt the villager and retaliation is enabled. */
     private static boolean hasGrudge(VillagerEntityMCA v, State st, Player player) {
-        return Config.RETALIATE_AGAINST_PLAYERS.get()
+        return Cfg.retaliate
                 && player.getUUID().equals(st.grudge)
                 && v.level().getGameTime() <= st.grudgeUntil;
     }
@@ -150,8 +164,10 @@ public final class VillagerFight {
         LivingEntity threat;
         int memory;
         boolean fighting;
-        /** NEW: the player to fight back against, and the game time the grudge runs out. */
+        /** The player to fight back against, and the game time the grudge runs out. */
         UUID grudge;
         long grudgeUntil;
+        /** The ability goal is attached; it is only re-verified every 10 seconds. */
+        boolean goalsAttached;
     }
 }

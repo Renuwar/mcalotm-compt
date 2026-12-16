@@ -19,15 +19,19 @@ public final class FactionManager {
         return FactionData.get(server).name(player.getUUID(), player.getName().getString());
     }
 
+    /** The owner's UUID, or null. Never creates an attachment on villagers that have none. */
+    public static UUID ownerOf(VillagerEntityMCA v) {
+        return v.hasData(ModAttachments.FACTION) ? v.getData(ModAttachments.FACTION).ownerUuid() : null;
+    }
+
     public static boolean owns(ServerPlayer player, VillagerEntityMCA v) {
-        UUID owner = v.getData(ModAttachments.FACTION).ownerUuid();
+        UUID owner = ownerOf(v);
         return owner != null && owner.equals(player.getUUID());
     }
 
     public static boolean recruit(ServerPlayer player, VillagerEntityMCA v) {
         String name = v.getName().getString();
-        FactionMember current = v.getData(ModAttachments.FACTION);
-        if (current.isMember()) {
+        if (ownerOf(v) != null) {
             msg(player, owns(player, v) ? name + " is already in your faction." : name + " already follows someone else.");
             return false;
         }
@@ -71,7 +75,7 @@ public final class FactionManager {
         for (ItemStack s : m.carried()) {
             v.spawnAtLocation(s.copy());
         }
-        v.setData(ModAttachments.FACTION, FactionMember.NONE);
+        v.removeData(ModAttachments.FACTION);
         FactionData.get(player.getServer()).removeMember(player.getUUID(), v.getUUID());
         msg(player, name + " leaves your faction.");
         return true;
@@ -98,11 +102,11 @@ public final class FactionManager {
 
     /** Sneak-clicking a villager with the Gathering Bell: recruit it, or cycle a member's task. */
     public static void interact(ServerPlayer player, VillagerEntityMCA v) {
-        FactionMember m = v.getData(ModAttachments.FACTION);
-        if (!m.isMember()) {
+        UUID owner = ownerOf(v);
+        if (owner == null) {
             recruit(player, v);
-        } else if (owns(player, v)) {
-            setTask(player, v, m.taskType().next(), false);
+        } else if (owner.equals(player.getUUID())) {
+            setTask(player, v, v.getData(ModAttachments.FACTION).taskType().next(), false);
         } else {
             msg(player, v.getName().getString() + " already follows someone else.");
         }
@@ -119,7 +123,7 @@ public final class FactionManager {
     private static VillagerEntityMCA nearest(ServerPlayer player, double radius, boolean members) {
         ServerLevel level = (ServerLevel) player.level();
         List<VillagerEntityMCA> list = level.getEntitiesOfClass(VillagerEntityMCA.class, player.getBoundingBox().inflate(radius),
-                v -> v.isAlive() && (members ? owns(player, v) : !v.getData(ModAttachments.FACTION).isMember()));
+                v -> v.isAlive() && (members ? owns(player, v) : ownerOf(v) == null));
         return list.stream().min(Comparator.comparingDouble(v -> v.distanceToSqr(player))).orElse(null);
     }
 

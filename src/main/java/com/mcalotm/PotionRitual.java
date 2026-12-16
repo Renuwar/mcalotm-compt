@@ -38,13 +38,18 @@ public final class PotionRitual {
         return data.destined() && data.pathway().equals(pathway) && data.sequence() == sequence;
     }
 
+    /** True while this villager is in the middle of drinking a potion. */
+    public static boolean isDrinking(VillagerEntityMCA villager) {
+        return villager.hasData(ModAttachments.CEREMONY);
+    }
+
     /** Called on the server when a player right-clicks a villager holding a Beyonder potion. */
     public static void feed(Player player, VillagerEntityMCA villager, ItemStack stack, BeyonderPotion potion) {
         String pathway = potion.getPathway();
         int sequence = potion.getSequence();
         String name = villager.getName().getString();
 
-        if (villager.getData(ModAttachments.CEREMONY).active()) {
+        if (isDrinking(villager)) {
             msg(player, name + " is already in the middle of an ascension.");
             return;
         }
@@ -96,8 +101,12 @@ public final class PotionRitual {
 
     /** Runs every tick while a villager has an active ceremony. */
     public static void tick(VillagerEntityMCA villager) {
+        if (!isDrinking(villager)) {
+            return;
+        }
         PotionCeremony c = villager.getData(ModAttachments.CEREMONY);
         if (!c.active()) {
+            villager.removeData(ModAttachments.CEREMONY);
             return;
         }
 
@@ -113,7 +122,7 @@ public final class PotionRitual {
         }
 
         // Animation finished.
-        villager.setData(ModAttachments.CEREMONY, PotionCeremony.NONE);
+        villager.removeData(ModAttachments.CEREMONY);
         if (c.aligned()) {
             succeed(villager, c);
         } else {

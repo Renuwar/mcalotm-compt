@@ -20,31 +20,37 @@ import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.monster.Monster;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.AABB;
-import net.minecraft.world.phys.Vec3;
 
 /**
  * Per-tick behaviour for recruited villagers. Fighting itself is left to VillagerFight: these tasks
  * only pick targets for it and handle movement (follow, return to post, collect and deliver items).
+ *
+ * Cost model: villagers that are not recruited (or are idle) leave after a single attachment
+ * existence check. Entity searches run at most every 10-20 ticks and movement orders every few ticks.
  */
 public final class FactionTasks {
 
     private static final int CARRY_STACKS = 16;
+    private static final double VERTICAL_SEARCH = 12.0;
     /** villager UUID -> the dropped item it is currently walking to. */
     private static final Map<UUID, UUID> ITEM_TARGETS = new HashMap<>();
 
     public static void tick(VillagerEntityMCA v, ServerLevel level) {
+        if (!v.hasData(ModAttachments.FACTION)) {
+            return; // the vast majority of villagers stop here
+        }
         FactionMember m = v.getData(ModAttachments.FACTION);
-        if (!m.isMember() || m.taskType() == FactionTask.IDLE) {
+        FactionTask task = m.task();
+        if (task == FactionTask.IDLE || !m.isMember()) {
             return;
         }
         if (Gathering.isParticipant(v.getUUID())) {
             return; // a gathering takes priority over any task
         }
-        ServerPlayer owner = level.getServer().getPlayerList().getPlayer(m.ownerUuid());
-        switch (m.taskType()) {
-            case FOLLOW -> follow(v, level, owner);
+        switch (task) {
+            case FOLLOW -> follow(v, level, m);
             case GUARD, HUNT -> patrol(v, level, m);
-            case GATHER -> gather(v, level, m, owner);
+            case GATHER -> gather(v, level, m);
             default -> {
             }
         }
@@ -54,9 +60,18 @@ public final class FactionTasks {
         ITEM_TARGETS.clear();
     }
 
+    private static boolean every(VillagerEntityMCA v, int ticks) {
+        return (v.tickCount + v.getId()) % ticks == 0;
+    }
+
+    private static ServerPlayer ownerOf(ServerLevel level, FactionMember m) {
+        return level.getServer().getPlayerList().getPlayer(m.owner());
+    }
+
     // ---------------------------------------------------------------- follow / guard / hunt
 
-    private static void follow(VillagerEntityMCA v, ServerLevel level, ServerPlayer owner) {
+    private static void follow(VillagerEntityMCA v, ServerLevel level, FactionMember m) {
+        ServerPlayer owner = ownerOf(level, m);
         if (owner == null || owner.level() != level) {
             return; // owner offline or in another dimension: stay put
         }
@@ -65,24 +80,22 @@ public final class FactionTasks {
             v.teleportTo(owner.getX(), owner.getY(), owner.getZ());
             return;
         }
-        if (d2 > 36.0) {
+        if (d2 > 36.0 && every(v, 2)) {
             BehaviorUtils.setWalkAndLookTargetMemories((LivingEntity) v, owner, 0.7f, 3);
         }
-        seekMonsters(v, level, owner.position(), Config.GUARD_RADIUS.get());
+        seekMonsters(v, level, m, owner);
     }
 
     private static void patrol(VillagerEntityMCA v, ServerLevel level, FactionMember m) {
-        Vec3 post = m.hasPost() ? new Vec3(m.px(), m.py(), m.pz()) : v.position();
-        double radius = m.taskType() == FactionTask.HUNT ? Config.HUNT_RADIUS.get() : Config.GUARD_RADIUS.get();
-        boolean engaged = seekMonsters(v, level, post, radius);
-        if (!engaged && v.distanceToSqr(post) > 64.0) {
-            walkTo(v, BlockPos.containing(post));
+        boolean engaged = seekMonsters(v, level, m, null);
+        if (!engaged && m.hasPost() && every(v, 5) && v.distanceToSqr(m.px(), m.py(), m.pz()) > 64.0) {
+            walkTo(v, BlockPos.containing(m.px(), m.py(), m.pz()));
         }
     }
 
     /** Hands a hostile mob to VillagerFight as the current threat. Returns true while fighting one. */
-    private static boolean seekMonsters(VillagerEntityMCA v, ServerLevel level, Vec3 anchor, double radius) {
-        if (!Config.FIGHT_BACK.get()) {
+    private static boolean seekMonsters(VillagerEntityMCA v, ServerLevel level, FactionMember m, ServerPlayer owner) {
+        if (!Cfg.fightBack) {
             return false; // VillagerFight would not act on the target anyway
         }
         VillagerFight.State st = v.getData(ModAttachments.FIGHT_STATE);
@@ -90,14 +103,31 @@ public final class FactionTasks {
             st.memory = 100;
             return true;
         }
-        if ((v.tickCount + v.getId()) % 10 != 0) {
+        FactionTask task = m.task();
+        if (!every(v, task == FactionTask.HUNT ? 20 : 10)) {
             return false;
         }
+        double x;
+        double y;
+        double z;
+        if (task == FactionTask.FOLLOW) {
+            x = owner.getX();
+            y = owner.getY();
+            z = owner.getZ();
+        } else {
+            if (!m.hasPost()) {
+                return false;
+            }
+            x = m.px();
+            y = m.py();
+            z = m.pz();
+        }
+        double r = task == FactionTask.HUNT ? Config.HUNT_RADIUS.get() : Config.GUARD_RADIUS.get();
+        double vr = Math.min(r, VERTICAL_SEARCH);
+        AABB box = new AABB(x - r, y - vr, z - r, x + r, y + vr, z + r);
         Monster best = null;
         double bestDist = Double.MAX_VALUE;
-        List<Monster> mobs = level.getEntitiesOfClass(Monster.class, new AABB(anchor, anchor).inflate(radius),
-                mob -> mob.isAlive() && AbilityUtil.mayTarget((LivingEntity) v, mob));
-        for (Monster mob : mobs) {
+        for (Monster mob : level.getEntitiesOfClass(Monster.class, box, mob -> mob.isAlive() && AbilityUtil.mayTarget((LivingEntity) v, mob))) {
             double d = v.distanceToSqr(mob);
             if (d < bestDist) {
                 bestDist = d;
@@ -114,51 +144,56 @@ public final class FactionTasks {
 
     // ---------------------------------------------------------------- gather
 
-    private static void gather(VillagerEntityMCA v, ServerLevel level, FactionMember m, ServerPlayer owner) {
-        Vec3 post = m.hasPost() ? new Vec3(m.px(), m.py(), m.pz()) : v.position();
+    private static void gather(VillagerEntityMCA v, ServerLevel level, FactionMember m) {
         boolean full = m.carried().size() >= CARRY_STACKS;
 
         ItemEntity item = null;
         if (!full) {
             item = currentItem(level, v);
-            if (item == null && (v.tickCount + v.getId()) % 10 == 0) {
-                item = scanItems(v, level, post);
+            if (item == null && every(v, 20)) {
+                item = scanItems(v, level, m);
             }
         }
         if (item != null) {
             if (v.distanceToSqr(item) < 4.0) {
                 pickUp(v, m, item);
                 ITEM_TARGETS.remove(v.getUUID());
-            } else {
+            } else if (every(v, 2)) {
                 BehaviorUtils.setWalkAndLookTargetMemories((LivingEntity) v, item, 0.7f, 1);
             }
             return;
         }
         if (!m.carried().isEmpty()) {
-            deliver(v, level, m, owner);
+            deliver(v, level, m);
             return;
         }
-        if (v.distanceToSqr(post) > 64.0) {
-            walkTo(v, BlockPos.containing(post));
+        if (m.hasPost() && every(v, 5) && v.distanceToSqr(m.px(), m.py(), m.pz()) > 64.0) {
+            walkTo(v, BlockPos.containing(m.px(), m.py(), m.pz()));
         }
     }
 
     private static ItemEntity currentItem(ServerLevel level, VillagerEntityMCA v) {
         UUID id = ITEM_TARGETS.get(v.getUUID());
-        if (id != null && level.getEntity(id) instanceof ItemEntity item && item.isAlive()) {
+        if (id == null) {
+            return null;
+        }
+        if (level.getEntity(id) instanceof ItemEntity item && item.isAlive()) {
             return item;
         }
         ITEM_TARGETS.remove(v.getUUID());
         return null;
     }
 
-    private static ItemEntity scanItems(VillagerEntityMCA v, ServerLevel level, Vec3 post) {
-        double radius = Config.ITEM_COLLECT_RADIUS.get();
-        List<ItemEntity> items = level.getEntitiesOfClass(ItemEntity.class, new AABB(post, post).inflate(radius),
-                i -> i.isAlive() && !i.hasPickUpDelay());
+    private static ItemEntity scanItems(VillagerEntityMCA v, ServerLevel level, FactionMember m) {
+        double x = m.hasPost() ? m.px() : v.getX();
+        double y = m.hasPost() ? m.py() : v.getY();
+        double z = m.hasPost() ? m.pz() : v.getZ();
+        double r = Config.ITEM_COLLECT_RADIUS.get();
+        double vr = Math.min(r, VERTICAL_SEARCH);
+        AABB box = new AABB(x - r, y - vr, z - r, x + r, y + vr, z + r);
         ItemEntity best = null;
         double bestDist = Double.MAX_VALUE;
-        for (ItemEntity i : items) {
+        for (ItemEntity i : level.getEntitiesOfClass(ItemEntity.class, box, i -> i.isAlive() && !i.hasPickUpDelay())) {
             double d = v.distanceToSqr(i);
             if (d < bestDist) {
                 bestDist = d;
@@ -191,12 +226,15 @@ public final class FactionTasks {
         v.setData(ModAttachments.FACTION, m.withCarried(carried));
     }
 
-    private static void deliver(VillagerEntityMCA v, ServerLevel level, FactionMember m, ServerPlayer owner) {
+    private static void deliver(VillagerEntityMCA v, ServerLevel level, FactionMember m) {
+        ServerPlayer owner = ownerOf(level, m);
         if (owner == null || owner.level() != level) {
             return; // wait until the owner is around
         }
         if (v.distanceToSqr(owner) > 9.0) {
-            BehaviorUtils.setWalkAndLookTargetMemories((LivingEntity) v, owner, 0.7f, 2);
+            if (every(v, 2)) {
+                BehaviorUtils.setWalkAndLookTargetMemories((LivingEntity) v, owner, 0.7f, 2);
+            }
             return;
         }
         int total = 0;

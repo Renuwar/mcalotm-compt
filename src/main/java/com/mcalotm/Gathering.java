@@ -115,7 +115,7 @@ public final class Gathering {
         for (Map.Entry<UUID, String> e : roster.entrySet()) {
             VillagerEntityMCA v = findLoaded(server, e.getKey());
             String name = v != null ? v.getName().getString() : e.getValue();
-            if (v != null && !host.getUUID().equals(v.getData(ModAttachments.FACTION).ownerUuid())) {
+            if (v != null && !host.getUUID().equals(FactionManager.ownerOf(v))) {
                 data.removeMember(host.getUUID(), e.getKey()); // stale roster entry
                 continue;
             }
@@ -198,7 +198,7 @@ public final class Gathering {
             return false;
         }
         VillagerBeyonderData d = v.getData(ModAttachments.DATA);
-        return d.destined() && d.applied() && !v.getData(ModAttachments.CEREMONY).active();
+        return d.destined() && d.applied() && !PotionRitual.isDrinking(v);
     }
 
     @SubscribeEvent
@@ -227,7 +227,7 @@ public final class Gathering {
     /** @return false when the session is over. */
     private static boolean tickSession(ServerLevel level, Session s) {
         long now = level.getGameTime();
-        if (now >= s.endTime || !Config.ENABLED.get()) {
+        if (now >= s.endTime || !Cfg.enabled) {
             return false;
         }
 
@@ -251,10 +251,13 @@ public final class Gathering {
                 continue;
             }
             BlockPos slot = e.getValue();
-            if (bringStragglers && v.distanceToSqr(Vec3.atCenterOf(slot)) > 64.0) {
+            if (bringStragglers && v.distanceToSqr(slot.getX() + 0.5, slot.getY(), slot.getZ() + 0.5) > 64.0) {
                 v.teleportTo(slot.getX() + 0.5, slot.getY(), slot.getZ() + 0.5);
             }
-            steer(v, slot, s.center, speaker);
+            // steering four times a second is plenty; walking and looking persist between updates
+            if (((now + v.getId()) & 3L) == 0L) {
+                steer(v, slot, s.center, speaker);
+            }
             present.add(v);
         }
         if (present.isEmpty()) {
@@ -273,7 +276,7 @@ public final class Gathering {
     /** A villager that is fighting or being drawn into something else leaves the gathering. */
     private static boolean shouldLeave(VillagerEntityMCA v) {
         VillagerFight.State st = v.getData(ModAttachments.FIGHT_STATE);
-        return st.fighting || v.getTarget() != null || v.getData(ModAttachments.CEREMONY).active();
+        return st.fighting || v.getTarget() != null || PotionRitual.isDrinking(v);
     }
 
     @SuppressWarnings({"rawtypes", "unchecked"})
@@ -282,7 +285,7 @@ public final class Gathering {
         if (v.isSleeping()) {
             v.stopSleeping();
         }
-        if (v.distanceToSqr(Vec3.atCenterOf(slot)) > 2.25) {
+        if (v.distanceToSqr(slot.getX() + 0.5, slot.getY(), slot.getZ() + 0.5) > 2.25) {
             brain.setMemory(MemoryModuleType.WALK_TARGET, new WalkTarget(slot, 0.6f, 1));
         } else {
             brain.eraseMemory(MemoryModuleType.WALK_TARGET);
