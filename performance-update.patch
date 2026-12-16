@@ -1,0 +1,846 @@
+diff --git a/src/main/java/com/mcalotm/Cfg.java b/src/main/java/com/mcalotm/Cfg.java
+new file mode 100644
+index 0000000..2b299bc
+--- /dev/null
++++ b/src/main/java/com/mcalotm/Cfg.java
+@@ -0,0 +1,43 @@
++package com.mcalotm;
++
++import net.neoforged.fml.event.config.ModConfigEvent;
++
++/**
++ * Plain-field copies of the config values that are read every tick. A ModConfigSpec value goes
++ * through several checks on every get(); a static field read costs nothing. The copies are
++ * refreshed whenever the config file is loaded or reloaded.
++ */
++public final class Cfg {
++    public static volatile boolean enabled = true;
++    public static volatile boolean fightBack = true;
++    public static volatile boolean useAbilities = true;
++    public static volatile boolean targetPlayers = false;
++    public static volatile boolean retaliate = true;
++    public static volatile boolean autoAwaken = true;
++    public static volatile double fleeBelowHealth = 0.3;
++
++    public static void refresh() {
++        enabled = Config.ENABLED.get();
++        fightBack = Config.FIGHT_BACK.get();
++        useAbilities = Config.USE_ABILITIES.get();
++        targetPlayers = Config.TARGET_PLAYERS.get();
++        retaliate = Config.RETALIATE_AGAINST_PLAYERS.get();
++        autoAwaken = Config.AUTO_AWAKEN.get();
++        fleeBelowHealth = Config.FLEE_BELOW_HEALTH.get();
++    }
++
++    public static void onLoading(ModConfigEvent.Loading event) {
++        if (event.getConfig().getSpec() == Config.SPEC) {
++            refresh();
++        }
++    }
++
++    public static void onReloading(ModConfigEvent.Reloading event) {
++        if (event.getConfig().getSpec() == Config.SPEC) {
++            refresh();
++        }
++    }
++
++    private Cfg() {
++    }
++}
+diff --git a/src/main/java/com/mcalotm/FactionEvents.java b/src/main/java/com/mcalotm/FactionEvents.java
+index ff68e59..1910551 100644
+--- a/src/main/java/com/mcalotm/FactionEvents.java
++++ b/src/main/java/com/mcalotm/FactionEvents.java
+@@ -51,10 +51,10 @@ public final class FactionEvents {
+         if (!(event.getEntity() instanceof VillagerEntityMCA villager) || villager.level().isClientSide()) {
+             return;
+         }
+-        FactionMember m = villager.getData(ModAttachments.FACTION);
+-        if (!m.isMember()) {
++        if (FactionManager.ownerOf(villager) == null) {
+             return;
+         }
++        FactionMember m = villager.getData(ModAttachments.FACTION);
+         for (ItemStack s : m.carried()) {
+             villager.spawnAtLocation(s.copy());
+         }
+diff --git a/src/main/java/com/mcalotm/FactionManager.java b/src/main/java/com/mcalotm/FactionManager.java
+index 8a70402..bea9aa1 100644
+--- a/src/main/java/com/mcalotm/FactionManager.java
++++ b/src/main/java/com/mcalotm/FactionManager.java
+@@ -19,15 +19,19 @@ public final class FactionManager {
+         return FactionData.get(server).name(player.getUUID(), player.getName().getString());
+     }
+ 
++    /** The owner's UUID, or null. Never creates an attachment on villagers that have none. */
++    public static UUID ownerOf(VillagerEntityMCA v) {
++        return v.hasData(ModAttachments.FACTION) ? v.getData(ModAttachments.FACTION).ownerUuid() : null;
++    }
++
+     public static boolean owns(ServerPlayer player, VillagerEntityMCA v) {
+-        UUID owner = v.getData(ModAttachments.FACTION).ownerUuid();
++        UUID owner = ownerOf(v);
+         return owner != null && owner.equals(player.getUUID());
+     }
+ 
+     public static boolean recruit(ServerPlayer player, VillagerEntityMCA v) {
+         String name = v.getName().getString();
+-        FactionMember current = v.getData(ModAttachments.FACTION);
+-        if (current.isMember()) {
++        if (ownerOf(v) != null) {
+             msg(player, owns(player, v) ? name + " is already in your faction." : name + " already follows someone else.");
+             return false;
+         }
+@@ -71,7 +75,7 @@ public final class FactionManager {
+         for (ItemStack s : m.carried()) {
+             v.spawnAtLocation(s.copy());
+         }
+-        v.setData(ModAttachments.FACTION, FactionMember.NONE);
++        v.removeData(ModAttachments.FACTION);
+         FactionData.get(player.getServer()).removeMember(player.getUUID(), v.getUUID());
+         msg(player, name + " leaves your faction.");
+         return true;
+@@ -98,11 +102,11 @@ public final class FactionManager {
+ 
+     /** Sneak-clicking a villager with the Gathering Bell: recruit it, or cycle a member's task. */
+     public static void interact(ServerPlayer player, VillagerEntityMCA v) {
+-        FactionMember m = v.getData(ModAttachments.FACTION);
+-        if (!m.isMember()) {
++        UUID owner = ownerOf(v);
++        if (owner == null) {
+             recruit(player, v);
+-        } else if (owns(player, v)) {
+-            setTask(player, v, m.taskType().next(), false);
++        } else if (owner.equals(player.getUUID())) {
++            setTask(player, v, v.getData(ModAttachments.FACTION).taskType().next(), false);
+         } else {
+             msg(player, v.getName().getString() + " already follows someone else.");
+         }
+@@ -119,7 +123,7 @@ public final class FactionManager {
+     private static VillagerEntityMCA nearest(ServerPlayer player, double radius, boolean members) {
+         ServerLevel level = (ServerLevel) player.level();
+         List<VillagerEntityMCA> list = level.getEntitiesOfClass(VillagerEntityMCA.class, player.getBoundingBox().inflate(radius),
+-                v -> v.isAlive() && (members ? owns(player, v) : !v.getData(ModAttachments.FACTION).isMember()));
++                v -> v.isAlive() && (members ? owns(player, v) : ownerOf(v) == null));
+         return list.stream().min(Comparator.comparingDouble(v -> v.distanceToSqr(player))).orElse(null);
+     }
+ 
+diff --git a/src/main/java/com/mcalotm/FactionMember.java b/src/main/java/com/mcalotm/FactionMember.java
+index ebb1f5c..b93da9c 100644
+--- a/src/main/java/com/mcalotm/FactionMember.java
++++ b/src/main/java/com/mcalotm/FactionMember.java
+@@ -5,20 +5,24 @@ import com.mojang.serialization.codecs.RecordCodecBuilder;
+ import java.util.ArrayList;
+ import java.util.List;
+ import java.util.UUID;
++import net.minecraft.core.UUIDUtil;
+ import net.minecraft.world.item.ItemStack;
+ 
+ /**
+  * Saved on a villager that has been recruited: who owns it, what it is doing, where its post is,
+  * and any items it is carrying for its owner (gather task).
++ * Only recruited villagers carry this attachment at all (it is removed on dismissal).
+  */
+-public record FactionMember(String owner, String task, boolean hasPost, double px, double py, double pz,
++public record FactionMember(UUID owner, FactionTask task, boolean hasPost, double px, double py, double pz,
+                             List<ItemStack> carried) {
+ 
+-    public static final FactionMember NONE = new FactionMember("", "idle", false, 0, 0, 0, List.of());
++    private static final UUID NO_OWNER = new UUID(0L, 0L);
++
++    public static final FactionMember NONE = new FactionMember(NO_OWNER, FactionTask.IDLE, false, 0, 0, 0, List.of());
+ 
+     public static final Codec<FactionMember> CODEC = RecordCodecBuilder.create(i -> i.group(
+-            Codec.STRING.optionalFieldOf("owner", "").forGetter(FactionMember::owner),
+-            Codec.STRING.optionalFieldOf("task", "idle").forGetter(FactionMember::task),
++            UUIDUtil.STRING_CODEC.optionalFieldOf("owner", NO_OWNER).forGetter(FactionMember::owner),
++            FactionTask.CODEC.optionalFieldOf("task", FactionTask.IDLE).forGetter(FactionMember::task),
+             Codec.BOOL.optionalFieldOf("hasPost", false).forGetter(FactionMember::hasPost),
+             Codec.DOUBLE.optionalFieldOf("px", 0.0).forGetter(FactionMember::px),
+             Codec.DOUBLE.optionalFieldOf("py", 0.0).forGetter(FactionMember::py),
+@@ -27,31 +31,24 @@ public record FactionMember(String owner, String task, boolean hasPost, double p
+     ).apply(i, FactionMember::new));
+ 
+     public static FactionMember recruited(UUID owner) {
+-        return new FactionMember(owner.toString(), "idle", false, 0, 0, 0, List.of());
++        return new FactionMember(owner, FactionTask.IDLE, false, 0, 0, 0, List.of());
+     }
+ 
+     public boolean isMember() {
+-        return ownerUuid() != null;
++        return !NO_OWNER.equals(owner);
+     }
+ 
++    /** The owner's UUID, or null if this is not a member. */
+     public UUID ownerUuid() {
+-        if (owner.isEmpty()) {
+-            return null;
+-        }
+-        try {
+-            return UUID.fromString(owner);
+-        } catch (IllegalArgumentException e) {
+-            return null;
+-        }
++        return isMember() ? owner : null;
+     }
+ 
+     public FactionTask taskType() {
+-        FactionTask t = FactionTask.byId(task);
+-        return t == null ? FactionTask.IDLE : t;
++        return task;
+     }
+ 
+     public FactionMember withTask(FactionTask t) {
+-        return new FactionMember(owner, t.id, hasPost, px, py, pz, carried);
++        return new FactionMember(owner, t, hasPost, px, py, pz, carried);
+     }
+ 
+     public FactionMember withPost(double x, double y, double z) {
+diff --git a/src/main/java/com/mcalotm/FactionTask.java b/src/main/java/com/mcalotm/FactionTask.java
+index 10a6ce9..bb7ca09 100644
+--- a/src/main/java/com/mcalotm/FactionTask.java
++++ b/src/main/java/com/mcalotm/FactionTask.java
+@@ -1,5 +1,6 @@
+ package com.mcalotm;
+ 
++import com.mojang.serialization.Codec;
+ import java.util.ArrayList;
+ import java.util.List;
+ 
+@@ -11,6 +12,11 @@ public enum FactionTask {
+     HUNT("hunt", "Hunting hostile mobs around this spot"),
+     GATHER("gather", "Collecting dropped items here and bringing them to you");
+ 
++    public static final Codec<FactionTask> CODEC = Codec.STRING.xmap(id -> {
++        FactionTask t = byId(id);
++        return t == null ? IDLE : t;
++    }, t -> t.id);
++
+     public final String id;
+     public final String label;
+ 
+diff --git a/src/main/java/com/mcalotm/FactionTasks.java b/src/main/java/com/mcalotm/FactionTasks.java
+index 160156c..462b641 100644
+--- a/src/main/java/com/mcalotm/FactionTasks.java
++++ b/src/main/java/com/mcalotm/FactionTasks.java
+@@ -20,31 +20,37 @@ import net.minecraft.world.entity.item.ItemEntity;
+ import net.minecraft.world.entity.monster.Monster;
+ import net.minecraft.world.item.ItemStack;
+ import net.minecraft.world.phys.AABB;
+-import net.minecraft.world.phys.Vec3;
+ 
+ /**
+  * Per-tick behaviour for recruited villagers. Fighting itself is left to VillagerFight: these tasks
+  * only pick targets for it and handle movement (follow, return to post, collect and deliver items).
++ *
++ * Cost model: villagers that are not recruited (or are idle) leave after a single attachment
++ * existence check. Entity searches run at most every 10-20 ticks and movement orders every few ticks.
+  */
+ public final class FactionTasks {
+ 
+     private static final int CARRY_STACKS = 16;
++    private static final double VERTICAL_SEARCH = 12.0;
+     /** villager UUID -> the dropped item it is currently walking to. */
+     private static final Map<UUID, UUID> ITEM_TARGETS = new HashMap<>();
+ 
+     public static void tick(VillagerEntityMCA v, ServerLevel level) {
++        if (!v.hasData(ModAttachments.FACTION)) {
++            return; // the vast majority of villagers stop here
++        }
+         FactionMember m = v.getData(ModAttachments.FACTION);
+-        if (!m.isMember() || m.taskType() == FactionTask.IDLE) {
++        FactionTask task = m.task();
++        if (task == FactionTask.IDLE || !m.isMember()) {
+             return;
+         }
+         if (Gathering.isParticipant(v.getUUID())) {
+             return; // a gathering takes priority over any task
+         }
+-        ServerPlayer owner = level.getServer().getPlayerList().getPlayer(m.ownerUuid());
+-        switch (m.taskType()) {
+-            case FOLLOW -> follow(v, level, owner);
++        switch (task) {
++            case FOLLOW -> follow(v, level, m);
+             case GUARD, HUNT -> patrol(v, level, m);
+-            case GATHER -> gather(v, level, m, owner);
++            case GATHER -> gather(v, level, m);
+             default -> {
+             }
+         }
+@@ -54,9 +60,18 @@ public final class FactionTasks {
+         ITEM_TARGETS.clear();
+     }
+ 
++    private static boolean every(VillagerEntityMCA v, int ticks) {
++        return (v.tickCount + v.getId()) % ticks == 0;
++    }
++
++    private static ServerPlayer ownerOf(ServerLevel level, FactionMember m) {
++        return level.getServer().getPlayerList().getPlayer(m.owner());
++    }
++
+     // ---------------------------------------------------------------- follow / guard / hunt
+ 
+-    private static void follow(VillagerEntityMCA v, ServerLevel level, ServerPlayer owner) {
++    private static void follow(VillagerEntityMCA v, ServerLevel level, FactionMember m) {
++        ServerPlayer owner = ownerOf(level, m);
+         if (owner == null || owner.level() != level) {
+             return; // owner offline or in another dimension: stay put
+         }
+@@ -65,24 +80,22 @@ public final class FactionTasks {
+             v.teleportTo(owner.getX(), owner.getY(), owner.getZ());
+             return;
+         }
+-        if (d2 > 36.0) {
++        if (d2 > 36.0 && every(v, 2)) {
+             BehaviorUtils.setWalkAndLookTargetMemories((LivingEntity) v, owner, 0.7f, 3);
+         }
+-        seekMonsters(v, level, owner.position(), Config.GUARD_RADIUS.get());
++        seekMonsters(v, level, m, owner);
+     }
+ 
+     private static void patrol(VillagerEntityMCA v, ServerLevel level, FactionMember m) {
+-        Vec3 post = m.hasPost() ? new Vec3(m.px(), m.py(), m.pz()) : v.position();
+-        double radius = m.taskType() == FactionTask.HUNT ? Config.HUNT_RADIUS.get() : Config.GUARD_RADIUS.get();
+-        boolean engaged = seekMonsters(v, level, post, radius);
+-        if (!engaged && v.distanceToSqr(post) > 64.0) {
+-            walkTo(v, BlockPos.containing(post));
++        boolean engaged = seekMonsters(v, level, m, null);
++        if (!engaged && m.hasPost() && every(v, 5) && v.distanceToSqr(m.px(), m.py(), m.pz()) > 64.0) {
++            walkTo(v, BlockPos.containing(m.px(), m.py(), m.pz()));
+         }
+     }
+ 
+     /** Hands a hostile mob to VillagerFight as the current threat. Returns true while fighting one. */
+-    private static boolean seekMonsters(VillagerEntityMCA v, ServerLevel level, Vec3 anchor, double radius) {
+-        if (!Config.FIGHT_BACK.get()) {
++    private static boolean seekMonsters(VillagerEntityMCA v, ServerLevel level, FactionMember m, ServerPlayer owner) {
++        if (!Cfg.fightBack) {
+             return false; // VillagerFight would not act on the target anyway
+         }
+         VillagerFight.State st = v.getData(ModAttachments.FIGHT_STATE);
+@@ -90,14 +103,31 @@ public final class FactionTasks {
+             st.memory = 100;
+             return true;
+         }
+-        if ((v.tickCount + v.getId()) % 10 != 0) {
++        FactionTask task = m.task();
++        if (!every(v, task == FactionTask.HUNT ? 20 : 10)) {
+             return false;
+         }
++        double x;
++        double y;
++        double z;
++        if (task == FactionTask.FOLLOW) {
++            x = owner.getX();
++            y = owner.getY();
++            z = owner.getZ();
++        } else {
++            if (!m.hasPost()) {
++                return false;
++            }
++            x = m.px();
++            y = m.py();
++            z = m.pz();
++        }
++        double r = task == FactionTask.HUNT ? Config.HUNT_RADIUS.get() : Config.GUARD_RADIUS.get();
++        double vr = Math.min(r, VERTICAL_SEARCH);
++        AABB box = new AABB(x - r, y - vr, z - r, x + r, y + vr, z + r);
+         Monster best = null;
+         double bestDist = Double.MAX_VALUE;
+-        List<Monster> mobs = level.getEntitiesOfClass(Monster.class, new AABB(anchor, anchor).inflate(radius),
+-                mob -> mob.isAlive() && AbilityUtil.mayTarget((LivingEntity) v, mob));
+-        for (Monster mob : mobs) {
++        for (Monster mob : level.getEntitiesOfClass(Monster.class, box, mob -> mob.isAlive() && AbilityUtil.mayTarget((LivingEntity) v, mob))) {
+             double d = v.distanceToSqr(mob);
+             if (d < bestDist) {
+                 bestDist = d;
+@@ -114,51 +144,56 @@ public final class FactionTasks {
+ 
+     // ---------------------------------------------------------------- gather
+ 
+-    private static void gather(VillagerEntityMCA v, ServerLevel level, FactionMember m, ServerPlayer owner) {
+-        Vec3 post = m.hasPost() ? new Vec3(m.px(), m.py(), m.pz()) : v.position();
++    private static void gather(VillagerEntityMCA v, ServerLevel level, FactionMember m) {
+         boolean full = m.carried().size() >= CARRY_STACKS;
+ 
+         ItemEntity item = null;
+         if (!full) {
+             item = currentItem(level, v);
+-            if (item == null && (v.tickCount + v.getId()) % 10 == 0) {
+-                item = scanItems(v, level, post);
++            if (item == null && every(v, 20)) {
++                item = scanItems(v, level, m);
+             }
+         }
+         if (item != null) {
+             if (v.distanceToSqr(item) < 4.0) {
+                 pickUp(v, m, item);
+                 ITEM_TARGETS.remove(v.getUUID());
+-            } else {
++            } else if (every(v, 2)) {
+                 BehaviorUtils.setWalkAndLookTargetMemories((LivingEntity) v, item, 0.7f, 1);
+             }
+             return;
+         }
+         if (!m.carried().isEmpty()) {
+-            deliver(v, level, m, owner);
++            deliver(v, level, m);
+             return;
+         }
+-        if (v.distanceToSqr(post) > 64.0) {
+-            walkTo(v, BlockPos.containing(post));
++        if (m.hasPost() && every(v, 5) && v.distanceToSqr(m.px(), m.py(), m.pz()) > 64.0) {
++            walkTo(v, BlockPos.containing(m.px(), m.py(), m.pz()));
+         }
+     }
+ 
+     private static ItemEntity currentItem(ServerLevel level, VillagerEntityMCA v) {
+         UUID id = ITEM_TARGETS.get(v.getUUID());
+-        if (id != null && level.getEntity(id) instanceof ItemEntity item && item.isAlive()) {
++        if (id == null) {
++            return null;
++        }
++        if (level.getEntity(id) instanceof ItemEntity item && item.isAlive()) {
+             return item;
+         }
+         ITEM_TARGETS.remove(v.getUUID());
+         return null;
+     }
+ 
+-    private static ItemEntity scanItems(VillagerEntityMCA v, ServerLevel level, Vec3 post) {
+-        double radius = Config.ITEM_COLLECT_RADIUS.get();
+-        List<ItemEntity> items = level.getEntitiesOfClass(ItemEntity.class, new AABB(post, post).inflate(radius),
+-                i -> i.isAlive() && !i.hasPickUpDelay());
++    private static ItemEntity scanItems(VillagerEntityMCA v, ServerLevel level, FactionMember m) {
++        double x = m.hasPost() ? m.px() : v.getX();
++        double y = m.hasPost() ? m.py() : v.getY();
++        double z = m.hasPost() ? m.pz() : v.getZ();
++        double r = Config.ITEM_COLLECT_RADIUS.get();
++        double vr = Math.min(r, VERTICAL_SEARCH);
++        AABB box = new AABB(x - r, y - vr, z - r, x + r, y + vr, z + r);
+         ItemEntity best = null;
+         double bestDist = Double.MAX_VALUE;
+-        for (ItemEntity i : items) {
++        for (ItemEntity i : level.getEntitiesOfClass(ItemEntity.class, box, i -> i.isAlive() && !i.hasPickUpDelay())) {
+             double d = v.distanceToSqr(i);
+             if (d < bestDist) {
+                 bestDist = d;
+@@ -191,12 +226,15 @@ public final class FactionTasks {
+         v.setData(ModAttachments.FACTION, m.withCarried(carried));
+     }
+ 
+-    private static void deliver(VillagerEntityMCA v, ServerLevel level, FactionMember m, ServerPlayer owner) {
++    private static void deliver(VillagerEntityMCA v, ServerLevel level, FactionMember m) {
++        ServerPlayer owner = ownerOf(level, m);
+         if (owner == null || owner.level() != level) {
+             return; // wait until the owner is around
+         }
+         if (v.distanceToSqr(owner) > 9.0) {
+-            BehaviorUtils.setWalkAndLookTargetMemories((LivingEntity) v, owner, 0.7f, 2);
++            if (every(v, 2)) {
++                BehaviorUtils.setWalkAndLookTargetMemories((LivingEntity) v, owner, 0.7f, 2);
++            }
+             return;
+         }
+         int total = 0;
+diff --git a/src/main/java/com/mcalotm/Gathering.java b/src/main/java/com/mcalotm/Gathering.java
+index ef5774f..30395f4 100644
+--- a/src/main/java/com/mcalotm/Gathering.java
++++ b/src/main/java/com/mcalotm/Gathering.java
+@@ -115,7 +115,7 @@ public final class Gathering {
+         for (Map.Entry<UUID, String> e : roster.entrySet()) {
+             VillagerEntityMCA v = findLoaded(server, e.getKey());
+             String name = v != null ? v.getName().getString() : e.getValue();
+-            if (v != null && !host.getUUID().equals(v.getData(ModAttachments.FACTION).ownerUuid())) {
++            if (v != null && !host.getUUID().equals(FactionManager.ownerOf(v))) {
+                 data.removeMember(host.getUUID(), e.getKey()); // stale roster entry
+                 continue;
+             }
+@@ -198,7 +198,7 @@ public final class Gathering {
+             return false;
+         }
+         VillagerBeyonderData d = v.getData(ModAttachments.DATA);
+-        return d.destined() && d.applied() && !v.getData(ModAttachments.CEREMONY).active();
++        return d.destined() && d.applied() && !PotionRitual.isDrinking(v);
+     }
+ 
+     @SubscribeEvent
+@@ -227,7 +227,7 @@ public final class Gathering {
+     /** @return false when the session is over. */
+     private static boolean tickSession(ServerLevel level, Session s) {
+         long now = level.getGameTime();
+-        if (now >= s.endTime || !Config.ENABLED.get()) {
++        if (now >= s.endTime || !Cfg.enabled) {
+             return false;
+         }
+ 
+@@ -251,10 +251,13 @@ public final class Gathering {
+                 continue;
+             }
+             BlockPos slot = e.getValue();
+-            if (bringStragglers && v.distanceToSqr(Vec3.atCenterOf(slot)) > 64.0) {
++            if (bringStragglers && v.distanceToSqr(slot.getX() + 0.5, slot.getY(), slot.getZ() + 0.5) > 64.0) {
+                 v.teleportTo(slot.getX() + 0.5, slot.getY(), slot.getZ() + 0.5);
+             }
+-            steer(v, slot, s.center, speaker);
++            // steering four times a second is plenty; walking and looking persist between updates
++            if (((now + v.getId()) & 3L) == 0L) {
++                steer(v, slot, s.center, speaker);
++            }
+             present.add(v);
+         }
+         if (present.isEmpty()) {
+@@ -273,7 +276,7 @@ public final class Gathering {
+     /** A villager that is fighting or being drawn into something else leaves the gathering. */
+     private static boolean shouldLeave(VillagerEntityMCA v) {
+         VillagerFight.State st = v.getData(ModAttachments.FIGHT_STATE);
+-        return st.fighting || v.getTarget() != null || v.getData(ModAttachments.CEREMONY).active();
++        return st.fighting || v.getTarget() != null || PotionRitual.isDrinking(v);
+     }
+ 
+     @SuppressWarnings({"rawtypes", "unchecked"})
+@@ -282,7 +285,7 @@ public final class Gathering {
+         if (v.isSleeping()) {
+             v.stopSleeping();
+         }
+-        if (v.distanceToSqr(Vec3.atCenterOf(slot)) > 2.25) {
++        if (v.distanceToSqr(slot.getX() + 0.5, slot.getY(), slot.getZ() + 0.5) > 2.25) {
+             brain.setMemory(MemoryModuleType.WALK_TARGET, new WalkTarget(slot, 0.6f, 1));
+         } else {
+             brain.eraseMemory(MemoryModuleType.WALK_TARGET);
+diff --git a/src/main/java/com/mcalotm/McaLotmMod.java b/src/main/java/com/mcalotm/McaLotmMod.java
+index 244659b..d0349fd 100644
+--- a/src/main/java/com/mcalotm/McaLotmMod.java
++++ b/src/main/java/com/mcalotm/McaLotmMod.java
+@@ -15,6 +15,8 @@ public class McaLotmMod {
+         ModAttachments.REGISTER.register(modBus);
+         ModItems.REGISTER.register(modBus);
+         modBus.addListener(McaLotmMod::addToCreativeTab);
++        modBus.addListener(Cfg::onLoading);
++        modBus.addListener(Cfg::onReloading);
+         container.registerConfig(ModConfig.Type.COMMON, Config.SPEC);
+     }
+ 
+diff --git a/src/main/java/com/mcalotm/ModCommands.java b/src/main/java/com/mcalotm/ModCommands.java
+index 7653cac..23331e7 100644
+--- a/src/main/java/com/mcalotm/ModCommands.java
++++ b/src/main/java/com/mcalotm/ModCommands.java
+@@ -68,7 +68,7 @@ public final class ModCommands {
+             return 0;
+         }
+         VillagerBeyonderData d = v.getData(ModAttachments.DATA);
+-        PotionCeremony c = v.getData(ModAttachments.CEREMONY);
++        PotionCeremony c = v.hasData(ModAttachments.CEREMONY) ? v.getData(ModAttachments.CEREMONY) : PotionCeremony.NONE;
+         String text = v.getName().getString() + " | rolled=" + d.rolled() + " destined=" + d.destined() + " applied=" + d.applied()
+                 + " potential=" + String.format("%.2f", d.potential()) + " | rolled result: " + d.pathway() + " seq " + d.sequence()
+                 + " | LOTM says: " + (BeyonderData.isBeyonder((LivingEntity) v)
+@@ -87,7 +87,7 @@ public final class ModCommands {
+             return 0;
+         }
+         BeyonderData.clearBeyonderData((LivingEntity) v);
+-        v.setData(ModAttachments.CEREMONY, PotionCeremony.NONE);
++        v.removeData(ModAttachments.CEREMONY);
+         v.setData(ModAttachments.DATA, VillagerBeyonderData.UNROLLED);
+         src.sendSuccess(() -> Component.literal("Reset " + v.getName().getString() + "; it will re-roll within a second."), true);
+         return 1;
+@@ -131,7 +131,7 @@ public final class ModCommands {
+         }
+         for (VillagerEntityMCA v : villagers) {
+             VillagerBeyonderData old = v.getData(ModAttachments.DATA);
+-            v.setData(ModAttachments.CEREMONY, PotionCeremony.NONE);
++            v.removeData(ModAttachments.CEREMONY);
+             BeyonderData.setBeyonder((LivingEntity) v, pathway, sequence);
+             v.setData(ModAttachments.DATA, new VillagerBeyonderData(true, true, true, pathway, sequence, old.potential()));
+             VillagerEvents.ensureGoals(v);
+diff --git a/src/main/java/com/mcalotm/PotionRitual.java b/src/main/java/com/mcalotm/PotionRitual.java
+index fd60530..701ac8f 100644
+--- a/src/main/java/com/mcalotm/PotionRitual.java
++++ b/src/main/java/com/mcalotm/PotionRitual.java
+@@ -38,13 +38,18 @@ public final class PotionRitual {
+         return data.destined() && data.pathway().equals(pathway) && data.sequence() == sequence;
+     }
+ 
++    /** True while this villager is in the middle of drinking a potion. */
++    public static boolean isDrinking(VillagerEntityMCA villager) {
++        return villager.hasData(ModAttachments.CEREMONY);
++    }
++
+     /** Called on the server when a player right-clicks a villager holding a Beyonder potion. */
+     public static void feed(Player player, VillagerEntityMCA villager, ItemStack stack, BeyonderPotion potion) {
+         String pathway = potion.getPathway();
+         int sequence = potion.getSequence();
+         String name = villager.getName().getString();
+ 
+-        if (villager.getData(ModAttachments.CEREMONY).active()) {
++        if (isDrinking(villager)) {
+             msg(player, name + " is already in the middle of an ascension.");
+             return;
+         }
+@@ -96,8 +101,12 @@ public final class PotionRitual {
+ 
+     /** Runs every tick while a villager has an active ceremony. */
+     public static void tick(VillagerEntityMCA villager) {
++        if (!isDrinking(villager)) {
++            return;
++        }
+         PotionCeremony c = villager.getData(ModAttachments.CEREMONY);
+         if (!c.active()) {
++            villager.removeData(ModAttachments.CEREMONY);
+             return;
+         }
+ 
+@@ -113,7 +122,7 @@ public final class PotionRitual {
+         }
+ 
+         // Animation finished.
+-        villager.setData(ModAttachments.CEREMONY, PotionCeremony.NONE);
++        villager.removeData(ModAttachments.CEREMONY);
+         if (c.aligned()) {
+             succeed(villager, c);
+         } else {
+diff --git a/src/main/java/com/mcalotm/VillagerEvents.java b/src/main/java/com/mcalotm/VillagerEvents.java
+index f8958d5..ce09a38 100644
+--- a/src/main/java/com/mcalotm/VillagerEvents.java
++++ b/src/main/java/com/mcalotm/VillagerEvents.java
+@@ -5,7 +5,6 @@ import de.jakob.lotm.util.BeyonderData;
+ import net.conczin.mca.entity.VillagerEntityMCA;
+ import net.conczin.mca.entity.ai.relationship.AgeState;
+ import net.minecraft.server.level.ServerLevel;
+-import net.minecraft.world.entity.Entity;
+ import net.minecraft.world.entity.LivingEntity;
+ import net.minecraft.world.entity.Mob;
+ import net.minecraft.world.entity.ai.goal.Goal;
+@@ -17,10 +16,15 @@ import net.neoforged.neoforge.event.tick.EntityTickEvent;
+ 
+ @EventBusSubscriber(modid = "mcalotm")
+ public final class VillagerEvents {
++
++    /**
++     * Runs for every entity in the world every tick, so the first lines must reject everything that
++     * is not an MCA villager as cheaply as possible. Per villager the fast path is: one attachment
++     * existence check, one config flag, one attachment read. Everything slower runs once a second.
++     */
+     @SubscribeEvent
+     public static void onTick(EntityTickEvent.Post event) {
+-        Entity entity = event.getEntity();
+-        if (!(entity instanceof VillagerEntityMCA villager)) {
++        if (!(event.getEntity() instanceof VillagerEntityMCA villager)) {
+             return;
+         }
+         Level level = villager.level();
+@@ -28,14 +32,14 @@ public final class VillagerEvents {
+             return;
+         }
+ 
+-        // NEW: a villager mid-potion is frozen and does nothing else until the ceremony ends.
++        // A villager mid-potion is frozen and does nothing else until the ceremony ends.
+         // Runs even if the master switch was turned off, so nobody is left floating forever.
+-        if (villager.getData(ModAttachments.CEREMONY).active()) {
++        if (PotionRitual.isDrinking(villager)) {
+             PotionRitual.tick(villager);
+             return;
+         }
+ 
+-        if (!Config.ENABLED.get()) {
++        if (!Cfg.enabled) {
+             return;
+         }
+         VillagerBeyonderData data = villager.getData(ModAttachments.DATA);
+@@ -43,9 +47,15 @@ public final class VillagerEvents {
+             FactionTasks.tick(villager, serverLevel);
+             VillagerFight.tick(villager);
+         }
++
+         if (villager.tickCount < 20 || villager.tickCount % 20 != 0) {
+             return;
+         }
++        slowTick(villager, serverLevel, data);
++    }
++
++    /** Once-a-second work: roll, awaken, attach goals. Ordinary villagers stop here after their roll. */
++    private static void slowTick(VillagerEntityMCA villager, ServerLevel serverLevel, VillagerBeyonderData data) {
+         if (!data.rolled()) {
+             if (BeyonderData.isBeyonder((LivingEntity) villager)) {
+                 villager.setData(ModAttachments.DATA, new VillagerBeyonderData(true, false, true,
+@@ -56,15 +66,18 @@ public final class VillagerEvents {
+             data = BeyonderRoller.roll(villager, serverLevel);
+             villager.setData(ModAttachments.DATA, data);
+         }
+-        // NEW: autoAwaken=false keeps destined villagers dormant until a potion/command awakens them.
+-        if (Config.AUTO_AWAKEN.get() && data.destined() && !data.applied() && villager.getAgeState() == AgeState.ADULT) {
+-            BeyonderData.setBeyonder((LivingEntity) villager, data.pathway(), data.sequence());
+-            data = data.withApplied();
+-            villager.setData(ModAttachments.DATA, data);
++        if (!data.destined()) {
++            return; // ordinary villager: nothing more to do, ever
+         }
+-        if (data.applied() && data.destined()) {
+-            ensureGoals(villager);
++        if (!data.applied()) {
++            if (Cfg.autoAwaken && villager.getAgeState() == AgeState.ADULT) {
++                BeyonderData.setBeyonder((LivingEntity) villager, data.pathway(), data.sequence());
++                villager.setData(ModAttachments.DATA, data.withApplied());
++            } else {
++                return;
++            }
+         }
++        ensureGoals(villager);
+     }
+ 
+     @SubscribeEvent
+@@ -80,15 +93,26 @@ public final class VillagerEvents {
+         }
+     }
+ 
++    /** Attaches the ability goal once. Afterwards the goal list is only re-checked every 10 seconds. */
+     public static void ensureGoals(VillagerEntityMCA villager) {
+-        if (!Config.USE_ABILITIES.get()) {
++        if (!Cfg.useAbilities) {
++            return;
++        }
++        VillagerFight.State st = villager.getData(ModAttachments.FIGHT_STATE);
++        if (st.goalsAttached && villager.tickCount % 200 != 0) {
+             return;
+         }
+-        boolean attached = villager.goalSelector.getAvailableGoals().stream()
+-                .anyMatch(w -> w.getGoal() instanceof AbilityUseGoal);
++        boolean attached = false;
++        for (var wrapped : villager.goalSelector.getAvailableGoals()) {
++            if (wrapped.getGoal() instanceof AbilityUseGoal) {
++                attached = true;
++                break;
++            }
++        }
+         if (!attached) {
+             villager.goalSelector.addGoal(4, (Goal) new AbilityUseGoal((Mob) villager));
+         }
++        st.goalsAttached = true;
+     }
+ 
+     private VillagerEvents() {
+diff --git a/src/main/java/com/mcalotm/VillagerFight.java b/src/main/java/com/mcalotm/VillagerFight.java
+index 940ad60..645952d 100644
+--- a/src/main/java/com/mcalotm/VillagerFight.java
++++ b/src/main/java/com/mcalotm/VillagerFight.java
+@@ -18,10 +18,18 @@ import net.minecraft.world.entity.schedule.Activity;
+ 
+ public final class VillagerFight {
+     private static final int SELF_DEFENCE_TICKS = 200;
++    /** An idle villager only looks around this often (in ticks). Fighting runs every tick. */
++    private static final int IDLE_SCAN_INTERVAL = 5;
+ 
+     @SuppressWarnings({"rawtypes", "unchecked"})
+     public static void tick(VillagerEntityMCA v) {
+         State st = v.getData(ModAttachments.FIGHT_STATE);
++        // Nothing going on: only scan for threats a few times a second instead of every tick.
++        boolean busy = st.threat != null || st.fighting || st.memory > 0;
++        if (!busy && (v.tickCount + v.getId()) % IDLE_SCAN_INTERVAL != 0) {
++            return;
++        }
++
+         Brain brain = v.getBrain();
+         LivingEntity seen = findThreat(v, st, brain);
+         if (seen != null) {
+@@ -38,7 +46,7 @@ public final class VillagerFight {
+             st.memory = 0;
+             threat = null;
+         }
+-        // NEW: a player we are no longer allowed to fight (grudge expired) is dropped immediately.
++        // A player we are no longer allowed to fight (grudge expired) is dropped immediately.
+         if (threat instanceof Player && !acceptable(v, st, threat)) {
+             st.threat = null;
+             st.memory = 0;
+@@ -47,8 +55,8 @@ public final class VillagerFight {
+         if (v.getTarget() != threat) {
+             v.setTarget(threat);
+         }
+-        boolean fight = Config.FIGHT_BACK.get() && threat != null && !v.hasIgnitedCreeperThreat()
+-                && (double) v.getHealth() >= (double) v.getMaxHealth() * Config.FLEE_BELOW_HEALTH.get();
++        boolean fight = Cfg.fightBack && threat != null && !v.hasIgnitedCreeperThreat()
++                && (double) v.getHealth() >= (double) v.getMaxHealth() * Cfg.fleeBelowHealth;
+         if (!fight) {
+             if (st.fighting) {
+                 st.fighting = false;
+@@ -92,9 +100,13 @@ public final class VillagerFight {
+ 
+     private static LivingEntity findThreat(VillagerEntityMCA v, State st, Brain<?> brain) {
+         LivingEntity t = null;
+-        // NEW: the player who hit us comes first, so we focus them instead of a nearby zombie.
++        // The player who hit us comes first, so we focus them instead of a nearby zombie.
+         if (st.grudge != null) {
+-            t = v.level().getPlayerByUUID(st.grudge);
++            if (v.level().getGameTime() <= st.grudgeUntil) {
++                t = v.level().getPlayerByUUID(st.grudge);
++            } else {
++                st.grudge = null; // expired
++            }
+         }
+         if (!acceptable(v, st, t)) {
+             t = brain.getMemory(MemoryModuleType.ATTACK_TARGET).orElse(null);
+@@ -122,23 +134,25 @@ public final class VillagerFight {
+         if (t instanceof AbstractVillager) {
+             return false;
+         }
+-        if (t instanceof Player ownerCheck && isOwner(v, ownerCheck)) {
+-            return false; // recruits never turn on the player who recruited them
+-        }
+-        if (t instanceof Player player && !Config.TARGET_PLAYERS.get() && !hasGrudge(v, st, player)) {
+-            return false;
++        if (t instanceof Player player) {
++            if (isOwner(v, player)) {
++                return false; // recruits never turn on the player who recruited them
++            }
++            if (!Cfg.targetPlayers && !hasGrudge(v, st, player)) {
++                return false;
++            }
+         }
+         return AbilityUtil.mayTarget((LivingEntity) v, t);
+     }
+ 
+     private static boolean isOwner(VillagerEntityMCA v, Player player) {
+-        UUID owner = v.getData(ModAttachments.FACTION).ownerUuid();
++        UUID owner = FactionManager.ownerOf(v);
+         return owner != null && owner.equals(player.getUUID());
+     }
+ 
+     /** True while this player recently hurt the villager and retaliation is enabled. */
+     private static boolean hasGrudge(VillagerEntityMCA v, State st, Player player) {
+-        return Config.RETALIATE_AGAINST_PLAYERS.get()
++        return Cfg.retaliate
+                 && player.getUUID().equals(st.grudge)
+                 && v.level().getGameTime() <= st.grudgeUntil;
+     }
+@@ -150,8 +164,10 @@ public final class VillagerFight {
+         LivingEntity threat;
+         int memory;
+         boolean fighting;
+-        /** NEW: the player to fight back against, and the game time the grudge runs out. */
++        /** The player to fight back against, and the game time the grudge runs out. */
+         UUID grudge;
+         long grudgeUntil;
++        /** The ability goal is attached; it is only re-verified every 10 seconds. */
++        boolean goalsAttached;
+     }
+ }
+diff --git a/src/main/java/com/mcalotm/VillagerRetaliation.java b/src/main/java/com/mcalotm/VillagerRetaliation.java
+index 7619508..183771e 100644
+--- a/src/main/java/com/mcalotm/VillagerRetaliation.java
++++ b/src/main/java/com/mcalotm/VillagerRetaliation.java
+@@ -18,14 +18,14 @@ public final class VillagerRetaliation {
+         if (villager.level().isClientSide()) {
+             return;
+         }
+-        if (!Config.ENABLED.get() || !Config.RETALIATE_AGAINST_PLAYERS.get()) {
++        if (!Cfg.enabled || !Cfg.retaliate) {
+             return;
+         }
+         // getEntity() is the real attacker, so arrows and other projectiles count as their owner.
+         if (!(event.getSource().getEntity() instanceof Player player)) {
+             return;
+         }
+-        if (player.getUUID().equals(villager.getData(ModAttachments.FACTION).ownerUuid())) {
++        if (player.getUUID().equals(FactionManager.ownerOf(villager))) {
+             return; // a recruit does not fight back against its own faction leader
+         }
+         VillagerBeyonderData data = villager.getData(ModAttachments.DATA);
