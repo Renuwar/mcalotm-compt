@@ -12,8 +12,9 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
- * On successful conversion, set only the new controller's MCA relationship
- * to the highest configured native relationship milestone.
+ * On successful conversion, set the controller's native MCA hearts to the
+ * highest configured relationship threshold. Memories persists through MCA's
+ * normal villager save data; no family or other player records are modified.
  */
 @Mixin(value = MarionetteUtils.class, remap = false)
 public abstract class MarionetteUtilsMixin {
@@ -32,12 +33,12 @@ public abstract class MarionetteUtilsMixin {
         }
 
         Config config = Config.getInstance();
-        int maximumConfiguredMilestone = Math.max(
+        int highestConfiguredThreshold = Math.max(
             Math.max(config.marriageHeartsRequirement, config.heartsToBeConsideredAsFriend),
-            Math.max(config.greetHeartsThreshold, config.childInitialHearts)
+            Math.max(config.engagementHeartsRequirement, Math.max(config.bouquetHeartsRequirement, config.greetHeartsThreshold))
         );
 
         Memories memories = villager.getVillagerBrain().getMemoriesForPlayer(controller);
-        memories.setHearts(maximumConfiguredMilestone);
+        memories.setHearts(highestConfiguredThreshold);
     }
 }
