@@ -1,0 +1,15 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "com.mcalotm.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": [
+    "GiftAgeMixin",
+    "TheftAbilityMixin",
+    "MarionetteUtilsMixin",
+    "CharmedConversationMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}
