@@ -6,7 +6,8 @@
   "mixins": [
     "GiftAgeMixin",
     "TheftAbilityMixin",
-    "MarionetteUtilsMixin"
+    "MarionetteUtilsMixin",
+    "CharmedConversationMixin"
   ],
   "injectors": {
     "defaultRequire": 1
