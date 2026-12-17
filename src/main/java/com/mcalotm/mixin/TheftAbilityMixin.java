@@ -15,8 +15,9 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
- * Adds Age Theft as a separate selectable Theft option. Ordinary item theft
- * does not change MCA villager age.
+ * Adds Age Theft as a separate selectable Theft option. Its position is
+ * resolved from the actual option list, so sequence-dependent LOTMCraft
+ * options cannot hide it or cause another theft option to age the target.
  */
 @Mixin(value = TheftAbility.class, remap = false)
 public abstract class TheftAbilityMixin {
@@ -30,7 +31,7 @@ public abstract class TheftAbilityMixin {
     )
     private void mcalotm$addAgeTheftOption(int sequence, CallbackInfoReturnable<String[]> cir) {
         String[] existing = cir.getReturnValue();
-        if (existing == null) {
+        if (existing == null || Arrays.asList(existing).contains(MCALOTM$AGE_THEFT)) {
             return;
         }
 
@@ -51,8 +52,12 @@ public abstract class TheftAbilityMixin {
         }
 
         int sequence = AbilityUtil.getSeqWithArt(user, (TheftAbility) (Object) this);
-        int ageTheftIndex = sequence > 6 ? 1 : 2;
-        if (selectedIndex != ageTheftIndex) {
+        String[] options = ((TheftAbility) (Object) this).getSequenceDependantAbilityNames(sequence);
+        int ageTheftIndex = options == null ? -1 : Arrays.asList(options).indexOf(MCALOTM$AGE_THEFT);
+
+        // Only consume the exact Age Theft selection. Every native Theft option
+        // continues through LOTMCraft unchanged.
+        if (ageTheftIndex < 0 || selectedIndex != ageTheftIndex) {
             return;
         }
 
